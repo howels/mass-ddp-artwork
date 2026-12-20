@@ -1,0 +1,60 @@
+{
+  "config_entries": {
+    "host": {
+      "label": "Panel host",
+      "description": "Hostname or address of the matrix. Do not include a port or a path."
+    },
+    "port": {
+      "label": "DDP port",
+      "description": "UDP port the matrix listens on. 4048 is the DDP default."
+    },
+    "width": {
+      "label": "Width",
+      "description": "Panel width in pixels. The cover is stretched to this size."
+    },
+    "height": {
+      "label": "Height",
+      "description": "Panel height in pixels. The cover is stretched to this size."
+    },
+    "segment": {
+      "label": "Segment",
+      "description": "Used only when the panel accepts the WLED JSON API and the live-mode request fails. DDP does not use it. Moonlight and other DDP matrices ignore it."
+    },
+    "output_enabled": {
+      "label": "Send to the panel",
+      "description": "The player stays in its group either way. Turn this off to stop DDP while another source owns the panel."
+    },
+    "brightness": {
+      "label": "Brightness",
+      "description": "Scales the frame after the gamma curve. 255 leaves the pixels unchanged."
+    },
+    "gamma": {
+      "label": "Gamma",
+      "description": "The curve applied before brightness, in steps of 0.1. 0.5 raises each channel to the power of 2. 1 leaves the pixels unchanged."
+    },
+    "refresh_seconds": {
+      "label": "Refresh (seconds)",
+      "description": "How often the current frame is sent again so the panel keeps it."
+    },
+    "server_url": {
+      "label": "Sendspin URL",
+      "description": "WebSocket URL of this server's Sendspin listener. The default reaches the listener on the same host."
+    }
+  },
+  "setup_flow": {
+    "user": {
+      "title": "Add a DDP artwork panel",
+      "description": "Each panel is one display player. Group it with the speaker whose cover it should show."
+    }
+  },
+  "manifest": {
+    "description": "Show the album art of a Sendspin group on a DDP matrix."
+  },
+  "errors": {
+    "endpoint_in_use": "This host, port, and segment are already used by another DDP artwork panel.",
+    "port_invalid": "The DDP port must be between 1 and 65535.",
+    "host_required": "A panel host is required.",
+    "host_invalid": "The panel host must be a hostname or an address, without a port or a path.",
+    "dimensions_invalid": "Width and height must be between 1 and 1024."
+  }
+}

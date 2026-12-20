@@ -1,0 +1,109 @@
+"""DDP goes out even when the panel has no HTTP API."""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+
+import pytest
+
+aiohttp = pytest.importorskip("aiohttp")
+
+from provider.ddp import PanelDisplay
+from provider.settings import PanelSettings
+
+_RGB = bytes((9, 8, 7))
+
+
+def _settings(port: int) -> PanelSettings:
+    return PanelSettings(
+        host="127.0.0.1",
+        port=port,
+        width=1,
+        height=1,
+        segment=0,
+        brightness=255,
+        gamma=1.0,
+        output_enabled=True,
+        refresh_seconds=30,
+        server_url="ws://127.0.0.1:9/sendspin",
+    )
+
+
+class _Response:
+    def __init__(self, status: int, gate: asyncio.Event | None = None) -> None:
+        self.status = status
+        self._gate = gate
+
+    async def __aenter__(self) -> _Response:
+        if self._gate is not None:
+            await self._gate.wait()
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+class _Session:
+    def __init__(self, gate: asyncio.Event | None = None, status: int = 200) -> None:
+        self.posts: list[dict[str, object]] = []
+        self._gate = gate
+        self._status = status
+
+    def post(self, _url: str, **kwargs: object) -> _Response:
+        body = kwargs["json"]
+        assert isinstance(body, dict)
+        assert kwargs["allow_redirects"] is False
+        self.posts.append(body)
+        return _Response(self._status, self._gate)
+
+
+async def test_a_clear_before_any_hold_does_not_post() -> None:
+    """A matrix that never accepted live mode is not sent live:false."""
+    session = _Session()
+    display = PanelDisplay(session, _settings(9))
+    await display.clear()
+    assert session.posts == []
+    await display.close()
+
+
+async def test_packets_are_sent_before_the_hold_returns() -> None:
+    """DDP is not delayed by a panel that never answers HTTP."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.setblocking(False)
+    gate = asyncio.Event()
+    session = _Session(gate)
+    display = PanelDisplay(session, _settings(sock.getsockname()[1]))
+    try:
+        await display.show(_RGB)
+        packet = await asyncio.wait_for(asyncio.get_running_loop().sock_recv(sock, 64), 2)
+    finally:
+        gate.set()
+        await display.close()
+        sock.close()
+    assert packet[0] == 0x41
+    assert packet[10:] == _RGB
+    assert session.posts == [] or session.posts[0]["live"] is True
+
+
+async def test_live_mode_is_released_only_after_it_was_accepted() -> None:
+    """live:false follows a hold that returned HTTP 200, and only once."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.setblocking(False)
+    session = _Session()
+    display = PanelDisplay(session, _settings(sock.getsockname()[1]))
+    try:
+        await display.show(_RGB)
+        await asyncio.wait_for(asyncio.get_running_loop().sock_recv(sock, 64), 2)
+        for _ in range(50):
+            if session.posts:
+                break
+            await asyncio.sleep(0.02)
+        await display.clear()
+        await display.clear()
+    finally:
+        await display.close()
+        sock.close()
+    assert session.posts == [{"live": True, "on": True}, {"live": False}]

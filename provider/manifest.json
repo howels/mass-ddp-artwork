@@ -1,0 +1,12 @@
+{
+  "type": "plugin",
+  "stage": "beta",
+  "domain": "ddp_artwork",
+  "name": "DDP Artwork",
+  "description": "Show the album art of a Sendspin group on a DDP matrix.",
+  "codeowners": ["@howels"],
+  "depends_on": "sendspin",
+  "multi_instance": true,
+  "builtin": false,
+  "icon": "image-frame"
+}
