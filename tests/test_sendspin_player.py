@@ -46,8 +46,6 @@ async def test_the_artwork_client_is_a_display_player_and_sends_ddp(tmp_path: Pa
         async with full_mass_context(tmp_path, dev_providers_paths=(_ROOT,)) as mass:
             sendspin = mass.get_provider("sendspin")
             assert sendspin is not None
-            url = mass.webserver.internal_sendspin_url
-            assert url is not None
             await mass.config._create_provider_instance(  # noqa: SLF001
                 "ddp_artwork",
                 {
@@ -56,7 +54,6 @@ async def test_the_artwork_client_is_a_display_player_and_sends_ddp(tmp_path: Pa
                     "width": 2,
                     "height": 2,
                     "segment": 0,
-                    "server_url": url,
                     "output_enabled": True,
                     "gamma": 1,
                     "refresh_seconds": 60,

@@ -34,11 +34,15 @@
     },
     "refresh_seconds": {
       "label": "Refresh (seconds)",
-      "description": "How often the current frame is sent again so the panel keeps it."
+      "description": "How often the current frame is sent again. A WLED panel drops realtime after about 2.5 seconds, so the frame is repeated at least that often."
     },
-    "server_url": {
-      "label": "Sendspin URL",
-      "description": "WebSocket URL of this server's Sendspin listener. The default reaches the listener on the same host."
+    "listen_port_first": {
+      "label": "Listen port from",
+      "description": "Lowest port this instance may listen on. The server dials the lowest free port in the range. 8927 and 8928 are left for other Sendspin listeners."
+    },
+    "listen_port_last": {
+      "label": "Listen port to",
+      "description": "Highest port this instance may listen on."
     }
   },
   "setup_flow": {
@@ -55,6 +59,9 @@
     "port_invalid": "The DDP port must be between 1 and 65535.",
     "host_required": "A panel host is required.",
     "host_invalid": "The panel host must be a hostname or an address, without a port or a path.",
-    "dimensions_invalid": "Width and height must be between 1 and 1024."
+    "dimensions_invalid": "Width and height must be between 1 and 1024.",
+    "listen_range_invalid": "The listen port range must run from a lower port to a higher one, between 1 and 65535.",
+    "listen_range_exhausted": "Every port in the listen range is already in use.",
+    "sendspin_unavailable": "The Sendspin server is not running."
   }
 }

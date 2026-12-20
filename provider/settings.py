@@ -12,18 +12,20 @@ from .constants import (
     CONF_HOST,
     CONF_OUTPUT_ENABLED,
     CONF_PORT,
+    CONF_LISTEN_PORT_FIRST,
+    CONF_LISTEN_PORT_LAST,
     CONF_REFRESH_SECONDS,
     CONF_SEGMENT,
-    CONF_SERVER_URL,
     CONF_WIDTH,
     DEFAULT_BRIGHTNESS,
     DEFAULT_GAMMA,
     DEFAULT_HEIGHT,
+    DEFAULT_LISTEN_PORT_FIRST,
+    DEFAULT_LISTEN_PORT_LAST,
     DEFAULT_OUTPUT_ENABLED,
     DEFAULT_PORT,
     DEFAULT_REFRESH_SECONDS,
     DEFAULT_SEGMENT,
-    DEFAULT_SERVER_URL,
     DEFAULT_WIDTH,
     MAX_ARTWORK_SIDE,
     MAX_PANEL_SIDE,
@@ -60,7 +62,8 @@ class PanelSettings:
     gamma: float
     output_enabled: bool
     refresh_seconds: float
-    server_url: str
+    listen_port_first: int
+    listen_port_last: int
 
     @property
     def request_side(self) -> int:
@@ -112,8 +115,22 @@ def settings_from_mapping(values: Mapping[str, object]) -> PanelSettings:
     refresh = min(60.0, max(1.0, refresh))
     segment = _bounded_int(values.get(CONF_SEGMENT, DEFAULT_SEGMENT), DEFAULT_SEGMENT, "segment")
     segment = min(255, max(0, segment))
-    raw_url = values.get(CONF_SERVER_URL) or DEFAULT_SERVER_URL
-    server_url = str(raw_url).strip() or DEFAULT_SERVER_URL
+    listen_first = _bounded_int(
+        values.get(CONF_LISTEN_PORT_FIRST, DEFAULT_LISTEN_PORT_FIRST),
+        DEFAULT_LISTEN_PORT_FIRST,
+        "listen_port_first",
+    )
+    listen_last = _bounded_int(
+        values.get(CONF_LISTEN_PORT_LAST, DEFAULT_LISTEN_PORT_LAST),
+        DEFAULT_LISTEN_PORT_LAST,
+        "listen_port_last",
+    )
+    if not 1 <= listen_first <= 65535 or not 1 <= listen_last <= 65535 or listen_first > listen_last:
+        raise SettingsError(
+            "The listen port range must run from a lower port to a higher one, "
+            "between 1 and 65535.",
+            "listen_range_invalid",
+        )
     output = values.get(CONF_OUTPUT_ENABLED, DEFAULT_OUTPUT_ENABLED)
     return PanelSettings(
         host=host,
@@ -125,7 +142,8 @@ def settings_from_mapping(values: Mapping[str, object]) -> PanelSettings:
         gamma=gamma,
         output_enabled=output is not False and output != "false",
         refresh_seconds=refresh,
-        server_url=server_url,
+        listen_port_first=listen_first,
+        listen_port_last=listen_last,
     )
 
 

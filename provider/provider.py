@@ -16,24 +16,27 @@ from .constants import (
     CONF_GAMMA,
     CONF_HEIGHT,
     CONF_HOST,
+    CONF_LISTEN_PORT_FIRST,
+    CONF_LISTEN_PORT_LAST,
     CONF_OUTPUT_ENABLED,
     CONF_PORT,
     CONF_REFRESH_SECONDS,
     CONF_SEGMENT,
-    CONF_SERVER_URL,
     CONF_WIDTH,
     DEFAULT_BRIGHTNESS,
     DEFAULT_GAMMA,
     DEFAULT_HEIGHT,
+    DEFAULT_LISTEN_PORT_FIRST,
+    DEFAULT_LISTEN_PORT_LAST,
     DEFAULT_OUTPUT_ENABLED,
     DEFAULT_PORT,
     DEFAULT_REFRESH_SECONDS,
     DEFAULT_SEGMENT,
-    DEFAULT_SERVER_URL,
     DEFAULT_WIDTH,
     IMMEDIATE_APPLY_KEYS,
 )
 from .ddp import PanelDisplay
+from .listen import ListenPortsExhausted
 from .session import ArtworkSession
 from .settings import PanelSettings, SettingsError, settings_from_mapping
 
@@ -113,10 +116,18 @@ class DdpArtworkProvider(PluginProvider):
                 category="playback",
             ),
             ConfigEntry(
-                key=CONF_SERVER_URL,
-                type=ConfigEntryType.STRING,
-                default_value=DEFAULT_SERVER_URL,
-                category="playback",
+                key=CONF_LISTEN_PORT_FIRST,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_LISTEN_PORT_FIRST,
+                advanced=True,
+                category="advanced",
+            ),
+            ConfigEntry(
+                key=CONF_LISTEN_PORT_LAST,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_LISTEN_PORT_LAST,
+                advanced=True,
+                category="advanced",
             ),
         )
 
@@ -124,6 +135,14 @@ class DdpArtworkProvider(PluginProvider):
         """Reject a panel another instance already drives, then connect."""
         settings = self._settings_or_fail()
         await self._reject_duplicate(settings)
+        sendspin = self.mass.get_provider("sendspin")
+        server = getattr(sendspin, "server_api", None) if sendspin is not None else None
+        if server is None:
+            raise SetupFailedError(
+                "The Sendspin server is not running.",
+                translation_key="sendspin_unavailable",
+                translation_owner=self.translation_owner,
+            )
         display = PanelDisplay(self.mass.http_session, settings)
         session = ArtworkSession(
             self.logger,
@@ -132,7 +151,19 @@ class DdpArtworkProvider(PluginProvider):
             Path(self.mass.cache_path) / "ddp_artwork" / self.instance_id,
             self.name,
         )
-        await session.start(self.mass.create_task, self.instance_id)
+        try:
+            await session.start(
+                self.mass.create_task,
+                self.instance_id,
+                lambda url: server.connect_to_client(url, retry_initial_connection=True),
+                server.disconnect_from_client,
+            )
+        except ListenPortsExhausted as err:
+            raise SetupFailedError(
+                str(err),
+                translation_key="listen_range_exhausted",
+                translation_owner=self.translation_owner,
+            ) from err
         self._session = session
         self.logger.info(
             "DDP artwork panel %s sends %dx%d frames to %s:%s",
@@ -150,7 +181,7 @@ class DdpArtworkProvider(PluginProvider):
             self._session = None
 
     async def update_config(self, config: ProviderConfig, changed_keys: set[str]) -> None:
-        """Apply playback settings in place. A panel or server change reloads the instance."""
+        """Apply playback settings in place. A panel or listen-range change reloads the instance."""
         if (
             self._session is not None
             and changed_keys
@@ -196,7 +227,8 @@ class DdpArtworkProvider(PluginProvider):
             CONF_BRIGHTNESS,
             CONF_GAMMA,
             CONF_REFRESH_SECONDS,
-            CONF_SERVER_URL,
+            CONF_LISTEN_PORT_FIRST,
+            CONF_LISTEN_PORT_LAST,
         )
         values: dict[str, object] = {}
         for key in keys:

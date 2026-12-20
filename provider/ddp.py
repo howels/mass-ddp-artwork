@@ -196,7 +196,11 @@ class PanelDisplay:
         """Post the live-mode flag. The first enable also turns the controller on."""
         payload: dict[str, Any] = {"live": live}
         if live:
+            # WLED multiplies realtime pixels by its own brightness. A panel left
+            # at a low brightness shows the cover as black. The plugin brightness
+            # already scales the pixels, so the controller is set to full.
             payload["on"] = True
+            payload["bri"] = 255
         from aiohttp import ClientError, ClientTimeout
 
         url = f"http://{self._settings.host}/json/state"

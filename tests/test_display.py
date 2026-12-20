@@ -26,7 +26,8 @@ def _settings(port: int) -> PanelSettings:
         gamma=1.0,
         output_enabled=True,
         refresh_seconds=30,
-        server_url="ws://127.0.0.1:9/sendspin",
+        listen_port_first=8930,
+        listen_port_last=8950,
     )
 
 
@@ -106,4 +107,4 @@ async def test_live_mode_is_released_only_after_it_was_accepted() -> None:
     finally:
         await display.close()
         sock.close()
-    assert session.posts == [{"live": True, "on": True}, {"live": False}]
+    assert session.posts == [{"live": True, "on": True, "bri": 255}, {"live": False}]

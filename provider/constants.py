@@ -13,7 +13,8 @@ CONF_OUTPUT_ENABLED: Final[str] = "output_enabled"
 CONF_BRIGHTNESS: Final[str] = "brightness"
 CONF_GAMMA: Final[str] = "gamma"
 CONF_REFRESH_SECONDS: Final[str] = "refresh_seconds"
-CONF_SERVER_URL: Final[str] = "server_url"
+CONF_LISTEN_PORT_FIRST: Final[str] = "listen_port_first"
+CONF_LISTEN_PORT_LAST: Final[str] = "listen_port_last"
 
 DEFAULT_PORT: Final[int] = 4048
 DEFAULT_WIDTH: Final[int] = 64
@@ -24,8 +25,13 @@ DEFAULT_BRIGHTNESS: Final[int] = 255
 # ha_ddp2wled applies exponent 1/gamma. Its service default is 0.5, and the
 # album-art automations leave gamma unset, so the panels already use this curve.
 DEFAULT_GAMMA: Final[float] = 0.5
-DEFAULT_REFRESH_SECONDS: Final[int] = 5
-DEFAULT_SERVER_URL: Final[str] = "ws://127.0.0.1:8927/sendspin"
+DEFAULT_REFRESH_SECONDS: Final[int] = 2
+# The Sendspin server listens on 8927. A Sendspin client listener defaults to
+# 8928. This range sits above both, so a panel does not take either port.
+DEFAULT_LISTEN_PORT_FIRST: Final[int] = 8930
+DEFAULT_LISTEN_PORT_LAST: Final[int] = 8950
+# WLED drops a realtime frame about 2.5 seconds after the last packet.
+WLED_REALTIME_TIMEOUT_SECONDS: Final[float] = 2.5
 
 # Sendspin serves an artwork channel at up to this size on a side.
 MAX_ARTWORK_SIDE: Final[int] = 512

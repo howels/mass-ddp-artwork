@@ -9,14 +9,16 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from aiosendspin.client import SendspinClient
+from aiosendspin.client import ClientListener, SendspinClient
 from aiosendspin.models.artwork import ArtworkChannel, ArtworkStatePayload
 from aiosendspin.models.core import DeviceInfo
 from aiosendspin.models.types import ArtworkSource, PictureFormat, Roles
 from aiosendspin.noise.keys import Identity, b64url_decode
 from aiosendspin.noise.trust_store import FileClientPairingStore
 
+from .constants import WLED_REALTIME_TIMEOUT_SECONDS
 from .frame import render_frame
+from .listen import PORTS
 
 if TYPE_CHECKING:
     import logging
@@ -33,6 +35,9 @@ class ArtworkSession:
     that image to the panel. Playback reaches the panel only while this client
     is grouped with the speaker, which is the Sendspin group membership and is
     not decided here.
+
+    Each instance listens on the lowest free port in its range. The local
+    Sendspin server dials that port. The server's own listener stays on 8927.
     """
 
     def __init__(
@@ -58,10 +63,13 @@ class ArtworkSession:
         self._state_dir = state_dir
         self._client_name = client_name
         self._stopped = False
-        self._run_task: asyncio.Task[None] | None = None
         self._refresh_task: asyncio.Task[None] | None = None
         self._client: SendspinClient | None = None
-        self._disconnected = asyncio.Event()
+        self._listener: ClientListener | None = None
+        self._listen_port: int | None = None
+        self._url: str | None = None
+        self._hangup: Callable[[str], None] | None = None
+        self._identity: Identity | None = None
         self._generation = 0
         self._jpeg: bytes | None = None
         self._frame: bytes | None = None
@@ -76,7 +84,7 @@ class ArtworkSession:
         """
         Apply playback settings without reconnecting.
 
-        A change of host, size, or server URL reloads the provider instead.
+        A change of host, size, or listen range reloads the provider instead.
 
         :param settings: The new settings.
         """
@@ -96,25 +104,45 @@ class ArtworkSession:
         ):
             self._spawn(self._apply_artwork(self._jpeg), "frame", abort_existing=True)
 
-    async def start(self, create_task: Callable[..., asyncio.Task[Any]], task_prefix: str) -> None:
+    async def start(
+        self,
+        create_task: Callable[..., asyncio.Task[Any]],
+        task_prefix: str,
+        dial: Callable[[str], None],
+        hangup: Callable[[str], None],
+    ) -> None:
         """
-        Connect to Sendspin and start refreshing the panel.
+        Listen on a free port, then ask the local Sendspin server to dial it.
+
+        The listener is open before ``dial`` runs, so the player is not registered
+        against a port that is already taken.
 
         :param create_task: The server's task factory, so the tasks are cancelled on shutdown.
         :param task_prefix: Prefix for task ids. One running task id is shared by every
             instance, so the prefix is the provider instance id.
+        :param dial: Asks the local Sendspin server to connect to a client URL.
+        :param hangup: Tells that server to stop dialing a client URL.
+        :raises ListenPortsExhausted: Every port in the configured range is taken.
         """
         self._create_task = create_task
         self._task_prefix = task_prefix
-        self._run_task = create_task(self._run(), task_id=f"{task_prefix}-connect")
+        self._hangup = hangup
+        try:
+            await self._open_listener()
+        except Exception:
+            await self._close_listener()
+            raise
+        assert self._url is not None
+        dial(self._url)
         self._refresh_task = create_task(self._refresh(), task_id=f"{task_prefix}-refresh")
 
     async def stop(self) -> None:
-        """Disconnect, stop refreshing, and release the panel."""
+        """Disconnect, stop listening, and release the panel."""
         self._stopped = True
         self._refresh_wait.set()
-        self._disconnected.set()
-        tasks = (self._refresh_task, self._run_task, self._frame_task, self._clear_task)
+        if self._hangup is not None and self._url is not None:
+            self._hangup(self._url)
+        tasks = (self._refresh_task, self._frame_task, self._clear_task)
         for task in tasks:
             if task is not None:
                 task.cancel()
@@ -124,6 +152,7 @@ class ArtworkSession:
             with suppress(asyncio.CancelledError):
                 await task
         await self._close_client()
+        await self._close_listener()
         await self._display.close()
 
     def _spawn(
@@ -187,6 +216,11 @@ class ArtworkSession:
                 return
             self._jpeg = payload
             self._frame = frame
+            self._logger.info(
+                "Artwork frame is %d bytes, peak channel %d",
+                len(payload),
+                max(frame),
+            )
             if self._settings.output_enabled:
                 await self._display.show(frame, lambda frame=frame: self._frame_is_current(frame))
 
@@ -196,7 +230,8 @@ class ArtworkSession:
             self._refresh_wait.clear()
             try:
                 await asyncio.wait_for(
-                    self._refresh_wait.wait(), self._settings.refresh_seconds
+                    self._refresh_wait.wait(),
+                    min(self._settings.refresh_seconds, WLED_REALTIME_TIMEOUT_SECONDS),
                 )
             except TimeoutError:
                 pass
@@ -206,32 +241,60 @@ class ArtworkSession:
             if frame is not None and self._settings.output_enabled:
                 await self._display.show(frame, lambda frame=frame: self._frame_is_current(frame))
 
-    async def _run(self) -> None:
-        """Connect, and connect again after the server drops the session."""
-        delay = 1.0
-        try:
-            while not self._stopped:
-                try:
-                    await self._connect_once()
-                    delay = 1.0
-                    await self._disconnected.wait()
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    self._logger.exception("Artwork client failed to connect")
-                finally:
-                    await self._close_client()
-                if self._stopped:
-                    break
-                self._logger.info("Reconnecting the artwork client in %.0f seconds", delay)
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 30.0)
-        except asyncio.CancelledError:
-            pass
-
-    async def _connect_once(self) -> None:
-        """Open one admitted connection and declare the album channel."""
+    async def _open_listener(self) -> None:
+        """Bind the lowest free port in the range and start the client listener."""
         identity = _load_identity(self._state_dir / "identity.key")
+        self._identity = identity
+        first = self._settings.listen_port_first
+        last = self._settings.listen_port_last
+        failed: set[int] = set()
+        while not self._stopped:
+            port = await PORTS.claim(self._task_prefix, first, last, failed)
+            listener = ClientListener(
+                identity.peer_id,
+                self._on_connection,
+                port=port,
+                host="127.0.0.1",
+                advertise_mdns=False,
+                client_name=self._client_name,
+            )
+            try:
+                await listener.start()
+            except OSError:
+                with suppress(Exception):
+                    await listener.stop()
+                await PORTS.release(self._task_prefix)
+                failed.add(port)
+                continue
+            self._listener = listener
+            self._listen_port = port
+            self._url = f"ws://127.0.0.1:{port}/sendspin"
+            self._logger.info(
+                "Artwork client %s listens on %s",
+                identity.peer_id,
+                self._url,
+            )
+            return
+
+    async def _on_connection(self, websocket: Any) -> None:
+        """Admit one server-initiated connection and serve it until it closes."""
+        if self._stopped or self._identity is None:
+            return
+        client = await self._build_client(self._identity)
+        self._client = client
+        self._logger.info(
+            "Artwork client %s accepted the server on %s",
+            self._identity.peer_id,
+            self._url,
+        )
+        try:
+            await client.attach_websocket(websocket)
+        finally:
+            if self._client is client:
+                self._client = None
+
+    async def _build_client(self, identity: Identity) -> SendspinClient:
+        """Build an artwork client on the persisted identity."""
         store = await FileClientPairingStore.open(self._state_dir / "pairing.json")
         side = self._settings.request_side
         client = SendspinClient(
@@ -252,16 +315,16 @@ class ArtworkSession:
             ),
         )
         await client.set_unpaired_access(enabled=True)
-        self._disconnected.clear()
         client.add_artwork_listener(self._on_artwork)
-        client.add_disconnect_listener(self._disconnected.set)
-        self._client = client
-        await client.connect(self._settings.server_url)
-        self._logger.info(
-            "Artwork client %s connected to %s",
-            identity.peer_id,
-            self._settings.server_url,
-        )
+        return client
+
+    async def _close_listener(self) -> None:
+        """Stop the listener and return its port to the pool."""
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            with suppress(Exception):
+                await listener.stop()
+        await PORTS.release(self._task_prefix)
 
     async def _close_client(self) -> None:
         """Drop the current client, if one is open."""

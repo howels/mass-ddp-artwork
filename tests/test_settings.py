@@ -51,6 +51,22 @@ def test_a_port_outside_the_udp_range_is_rejected() -> None:
     assert err.value.translation_key == "port_invalid"
 
 
+def test_a_reversed_listen_range_is_rejected() -> None:
+    """The iterator walks upward, so the first port has to be the lower one."""
+    with pytest.raises(SettingsError) as err:
+        settings_from_mapping(
+            {"host": "panel-a.example", "listen_port_first": 8950, "listen_port_last": 8930}
+        )
+    assert err.value.translation_key == "listen_range_invalid"
+
+
+def test_the_default_listen_range_sits_above_the_sendspin_ports() -> None:
+    """8927 is the server and 8928 is the usual client listener."""
+    settings = settings_from_mapping({"host": "panel-a.example"})
+    assert settings.listen_port_first == 8930
+    assert settings.listen_port_last == 8950
+
+
 def test_a_dimension_outside_the_panel_limit_is_rejected() -> None:
     """The stretch target stays within the range the options form allows."""
     with pytest.raises(SettingsError) as err:
