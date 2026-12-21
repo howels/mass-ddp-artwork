@@ -231,8 +231,11 @@ class PanelDisplay:
 
         url = f"http://{self._settings.host}/json/state"
         timeout = ClientTimeout(total=5)
+        # One hex string per pixel. A 1024 square frame is about 200 ms of
+        # pure Python, so the list is built off the server event loop.
+        payloads = await asyncio.to_thread(persist_payloads, rgb, self._settings.segment)
         try:
-            for payload in persist_payloads(rgb, self._settings.segment):
+            for payload in payloads:
                 async with self._session.post(
                     url, json=payload, timeout=timeout, allow_redirects=False
                 ) as response:

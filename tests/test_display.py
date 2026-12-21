@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import threading
+import time
 
 import pytest
 
 aiohttp = pytest.importorskip("aiohttp")
 
-from provider.ddp import PanelDisplay
+from provider.ddp import PanelDisplay, persist_payloads
 from provider.settings import PanelSettings
 
 _RGB = bytes((9, 8, 7))
@@ -108,3 +110,78 @@ async def test_live_mode_is_released_only_after_it_was_accepted() -> None:
         await display.close()
         sock.close()
     assert session.posts == [{"live": True, "on": True, "bri": 255}, {"live": False}]
+
+
+async def _wait_until_hold_finished(display: PanelDisplay) -> None:
+    """Wait until the live-mode task has returned."""
+    for _ in range(50):
+        task = display._hold_task
+        if task is not None and task.done():
+            assert task.exception() is None
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the hold task did not finish")
+
+
+async def test_a_refused_hold_posts_the_first_fallback_chunk_from_a_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused live mode posts the first segment chunk, built off the event loop.
+
+    257 pixels is one past a 256-pixel chunk. The second chunk is built with the
+    first, and the HTTP 404 on the first chunk stops the post loop before it.
+    Another show inside the minute does not build again. Once the attempt is 60
+    seconds old, the same two posts happen again.
+    """
+    pixels = 257
+    rgb = bytes(channel for index in range(pixels) for channel in (index % 256, 0, 0))
+    built: list[list[dict[str, object]]] = []
+    loop_thread = threading.current_thread()
+
+    def build(frame: bytes, segment: int) -> list[dict[str, object]]:
+        assert threading.current_thread() is not loop_thread
+        payloads = persist_payloads(frame, segment)
+        built.append(payloads)
+        return payloads
+
+    monkeypatch.setattr("provider.ddp.persist_payloads", build)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.setblocking(False)
+    session = _Session(status=404)
+    settings = _settings(sock.getsockname()[1])
+    display = PanelDisplay(
+        session,
+        PanelSettings(
+            host=settings.host,
+            port=settings.port,
+            width=pixels,
+            height=1,
+            segment=2,
+            brightness=settings.brightness,
+            gamma=settings.gamma,
+            output_enabled=True,
+            refresh_seconds=settings.refresh_seconds,
+            listen_port_first=settings.listen_port_first,
+            listen_port_last=settings.listen_port_last,
+        ),
+    )
+    try:
+        await display.show(rgb)
+        await asyncio.wait_for(asyncio.get_running_loop().sock_recv(sock, 2048), 2)
+        await _wait_until_hold_finished(display)
+        await display.show(rgb)
+        await asyncio.sleep(0.05)
+        assert len(built) == 1
+        assert len(session.posts) == 2
+        display._hold_attempted = time.monotonic() - 60
+        await display.show(rgb)
+        await _wait_until_hold_finished(display)
+    finally:
+        await display.close()
+        sock.close()
+    expected = persist_payloads(rgb, 2)
+    assert built == [expected, expected]
+    assert len(expected) == 2
+    live = {"live": True, "on": True, "bri": 255}
+    assert session.posts == [live, expected[0], live, expected[0]]
